@@ -1,0 +1,17 @@
+# Layanan integrasi Tugas 3 (JANGAN dijalankan di STB; pakai laptop atau server lain).
+#   Mode mock (tanpa kelompok lain):  docker compose --profile mock up -d --build
+#   Mode asli:  isi .env (USE_MOCKS=false + URL dan API key), lalu docker compose up -d --build
+services:
+  integration:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    ports: ["8000:8000"]
+    volumes:
+      - ./logs:/srv/logs
+
+  mocks:
+    profiles: ["mock"]
+    build: .
+    command: ["uvicorn", "mocks.server:app", "--host", "0.0.0.0", "--port", "9000"]
+    ports: ["9000:9000"]

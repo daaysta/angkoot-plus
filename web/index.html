@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Angkoot Plus</title>
+<style>
+  :root { --bg:#f6f7fb; --card:#fff; --ink:#1b2340; --mute:#5d667f; --line:#dfe3ee; --acc:#1f4fd8; --ok:#1a7f4b; --warn:#b26a00; --bad:#b3261e; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:var(--acc); color:#fff; padding:18px 20px; }
+  header h1 { margin:0; font-size:20px; } header p { margin:4px 0 0; opacity:.85; font-size:13px; }
+  main { max-width:760px; margin:0 auto; padding:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:14px; }
+  label { display:block; font-weight:600; font-size:13px; margin:0 0 4px; }
+  select, button { width:100%; padding:10px; border-radius:8px; border:1px solid var(--line); font:inherit; }
+  select { background:#fff; margin-bottom:12px; }
+  button { background:var(--acc); color:#fff; border:0; font-weight:600; cursor:pointer; }
+  button:disabled { opacity:.55; cursor:default; }
+  .big { font-size:26px; font-weight:700; } .mute { color:var(--mute); font-size:13px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; } .row > div { flex:1 1 140px; }
+  .chip { display:inline-block; padding:2px 9px; border-radius:99px; font-size:12px; font-weight:600; margin:2px 4px 2px 0; border:1px solid var(--line); }
+  .ok { color:var(--ok); border-color:var(--ok); } .cache,.stale,.fallback { color:var(--warn); border-color:var(--warn); } .error { color:var(--bad); border-color:var(--bad); }
+  .note { background:#fff7e6; border:1px solid #f0d49a; border-radius:8px; padding:8px 10px; margin:6px 0; font-size:13px; }
+  .err { background:#fdecea; border:1px solid #f3b8b3; color:var(--bad); border-radius:8px; padding:10px; }
+  table { width:100%; border-collapse:collapse; font-size:12.5px; } td,th { padding:4px 6px; border-bottom:1px solid var(--line); text-align:left; }
+  a { color:var(--acc); }
+</style>
+</head>
+<body>
+<header><h1>Angkoot Plus</h1><p>Rencana angkot ke destinasi: Angkoot + kondisi jalan + destinasi + cuaca + rute jalan</p></header>
+<main>
+  <div class="card">
+    <label for="from">Naik dari titik</label><select id="from"><option>Memuat…</option></select>
+    <label for="dest">Tujuan</label><select id="dest"><option>Pilih titik dulu</option></select>
+    <button id="go" disabled>Cari rencana perjalanan</button>
+  </div>
+  <div id="out"></div>
+  <div class="card"><b>Status layanan</b> <span class="mute">(bukti integrasi)</span>
+    <div id="status" class="mute">belum dicek</div>
+    <p><button id="chk" style="width:auto;padding:6px 12px">Cek layanan</button>
+    <button id="aud" style="width:auto;padding:6px 12px;background:#5d667f">Lihat log pemanggilan</button>
+    · <a href="/api/docs">Dokumentasi API</a></p>
+    <div id="audit"></div>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const chip = (name, s) => `<span class="chip ${esc(s.status)}">${esc(name)}: ${esc(s.status)}</span>`;
+const LABEL = {angkoot:"Angkoot", destinasi:"Destinasi", laporan_warga:"Kondisi jalan", cuaca:"Cuaca", osrm:"Rute jalan"};
+
+async function api(path) {
+  let r;
+  try { r = await fetch(path); } catch (e) { throw new Error("Tidak dapat terhubung ke layanan. Periksa koneksi lalu coba lagi."); }
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.detail || ("Terjadi kesalahan (" + r.status + ")"));
+  return body;
+}
+function fail(el, e) { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+
+async function loadStops() {
+  try {
+    const d = await api("/api/stops");
+    $("from").innerHTML = d.stops.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join("");
+    await loadDest();
+  } catch (e) { $("from").innerHTML = "<option>Gagal memuat</option>"; fail($("out"), e); }
+}
+async function loadDest() {
+  $("go").disabled = true; $("dest").innerHTML = "<option>Memuat…</option>";
+  try {
+    const d = await api("/api/destinations?near_stop_id=" + $("from").value);
+    $("dest").innerHTML = d.destinations.length
+      ? d.destinations.map(x => `<option value="${esc(x.id)}">${esc(x.nama)}</option>`).join("")
+      : "<option value=''>Tidak ada destinasi</option>";
+    $("go").disabled = !d.destinations.length;
+    if (d.source.status === "stale") $("out").innerHTML = `<div class="note">Menampilkan data destinasi tersimpan (layanan kelompok lain sedang tidak tersedia).</div>`;
+  } catch (e) { $("dest").innerHTML = "<option value=''>Tidak tersedia</option>"; fail($("out"), e); }
+}
+async function search() {
+  $("go").disabled = true; $("out").innerHTML = "<div class='card mute'>Mencari…</div>";
+  try {
+    const d = await api(`/api/trip?from_stop_id=${$("from").value}&destination_id=${encodeURIComponent($("dest").value)}`);
+    const r = d.recommendation;
+    let h = "";
+    if (!r) h = `<div class="card">Tidak ada trayek yang cocok dari titik ini ke ${esc(d.destination.nama)}.</div>`;
+    else h = `<div class="card">
+      <div class="mute">Rekomendasi ke ${esc(d.destination.nama)}</div>
+      <div class="big">${r.total_minutes} menit</div>
+      <div><b>${esc(r.route_code)}</b> · ${esc(r.route_name)}</div>
+      <div class="row" style="margin-top:8px">
+        <div><div class="mute">Angkot tiba</div><b>${r.eta_minutes} mnt</b> <span class="mute">(${r.eta_range[0]}–${r.eta_range[1]})</span></div>
+        <div><div class="mute">Di angkot</div><b>${r.ride_minutes} mnt</b></div>
+        <div><div class="mute">Jalan kaki</div><b>${r.walk_meters} m</b> <span class="mute">(~${r.walk_minutes} mnt${r.walk_estimated ? ", perkiraan" : ""})</span></div>
+      </div>
+      <p class="mute">Naik di ${esc(r.board_at)}, turun di ${esc(r.alight_at)} · keyakinan ${esc(r.confidence)} (${esc(r.basis)})</p>
+      ${d.weather.curah_hujan_mm != null ? `<p class="mute">Cuaca: hujan ${d.weather.curah_hujan_mm} mm, ${d.weather.suhu_c}°C</p>` : ""}
+      ${d.hazards.length ? `<p class="mute">Hambatan di jalur: ${d.hazards.map(x => esc(x.jenis)).join(", ")}</p>` : ""}
+      ${d.alternatives.map(a => `<p class="mute">Alternatif: ${esc(a.route_code)} · ${a.total_minutes} menit</p>`).join("")}
+    </div>`;
+    h += d.notes.map(n => `<div class="note">${esc(n)}</div>`).join("");
+    h += `<div>${Object.entries(d.sources).map(([k, v]) => chip(LABEL[k] || k, v)).join("")}</div>`;
+    $("out").innerHTML = h;
+  } catch (e) { fail($("out"), e); }
+  $("go").disabled = false;
+}
+$("from").onchange = loadDest; $("go").onclick = search;
+$("chk").onclick = async () => {
+  $("status").textContent = "Memeriksa…";
+  try { const d = await api("/api/upstreams/status");
+    $("status").innerHTML = `mode ${esc(d.mode)}<br>` + Object.entries(d.upstreams).map(([k, v]) => chip(k, v)).join(""); }
+  catch (e) { fail($("status"), e); }
+};
+$("aud").onclick = async () => {
+  try { const d = await api("/api/audit/calls?limit=15");
+    $("audit").innerHTML = "<table><tr><th>Waktu</th><th>Layanan</th><th>Jalur</th><th>Status</th><th>ms</th></tr>" +
+      d.calls.map(c => `<tr><td>${esc(c.time.slice(11,19))}</td><td>${esc(c.upstream)}</td><td>${esc(c.path)}</td><td>${esc(c.status)}</td><td>${esc(c.ms)}</td></tr>`).join("") + "</table>"; }
+  catch (e) { fail($("audit"), e); }
+};
+loadStops();
+</script>
+</body>
+</html>
